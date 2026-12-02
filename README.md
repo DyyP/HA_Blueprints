@@ -13,11 +13,21 @@ Bei mehreren Geräten gilt beim kurzen Drücken: Ist eins an, geht alles aus, so
 
 ## Importieren
 
-In Home Assistant: **Einstellungen → Automationen & Szenen → Blueprints → Blueprint importieren**
-und die GitHub-Adresse der Datei einfügen, z. B.
+Auf den Knopf klicken, das öffnet den Import direkt im eigenen Home Assistant. Beim ersten Mal fragt
+my.home-assistant.io nach der Adresse, also `http://homeassistant.local:8123` eintragen.
+
+| Blueprint | Import |
+|---|---|
+| `zwei_Geräte_schalten.yaml` | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDyyP%2FHA_Blueprints%2Fblob%2Fmain%2Fzwei_Ger%25C3%25A4te_schalten.yaml) |
+| `dimmen_weich_WarmKalt.yaml` | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDyyP%2FHA_Blueprints%2Fblob%2Fmain%2Fdimmen_weich_WarmKalt.yaml) |
+| `dimmen_stufen_FarbPreset.yaml` | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDyyP%2FHA_Blueprints%2Fblob%2Fmain%2Fdimmen_stufen_FarbPreset.yaml) |
+
+Ohne Knopf: **Einstellungen → Automationen & Szenen → Blueprints → Blueprint importieren** und die Adresse einfügen:
 
 ```
-https://github.com/<DEIN-NAME>/<REPO>/blob/main/dimmen_weich_WarmKalt.yaml
+https://github.com/DyyP/HA_Blueprints/blob/main/zwei_Ger%C3%A4te_schalten.yaml
+https://github.com/DyyP/HA_Blueprints/blob/main/dimmen_weich_WarmKalt.yaml
+https://github.com/DyyP/HA_Blueprints/blob/main/dimmen_stufen_FarbPreset.yaml
 ```
 
 ## Aktualisieren
