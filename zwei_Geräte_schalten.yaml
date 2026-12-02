@@ -6,6 +6,8 @@ blueprint:
     Mehrere Geräte: ist eins an, geht die ganze Gruppe aus, sonst an.
     Oben halten: alles an. Unten halten: alles aus.
   domain: automation
+  homeassistant:
+    min_version: 2026.11.0
   input:
     button_up:
       name: Taste oben
@@ -77,12 +79,18 @@ variables:
   group_2: !input group_2
   # Kurz/doppelt: die betroffene Gruppe umschalten. Halten: alles an oder aus.
   devices: "{{ group_1 if trigger.id == 'short' else group_2 if trigger.id == 'double' else group_1 + group_2 }}"
-  turn: "{{ 'on' if trigger.id == 'hold_up' else 'off' if trigger.id == 'hold_down' or devices | select('is_state', 'on') | list | count > 0 else 'on' }}"
 
 conditions:
   - "{{ devices | count > 0 }}"
 
 actions:
+  # Richtung erst hier bestimmen, nicht oben bei den Variablen: die werden schon beim Auslösen
+  # ausgewertet, also bevor ein Lauf in der Warteschlange wartet
+  - variables:
+      turn: >-
+        {{ 'on' if trigger.id == 'hold_up'
+           else 'off' if trigger.id == 'hold_down' or devices | select('is_state', 'on') | list | count > 0
+           else 'on' }}
   # homeassistant.turn_on/off schaltet light und switch in einem Aufruf
   - action: "homeassistant.turn_{{ turn }}"
     target:

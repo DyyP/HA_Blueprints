@@ -1,7 +1,7 @@
 # Home Assistant Blueprints für den IKEA BILRESA (2 Tasten, Matter)
 
 Drei Blueprints, die zusammen alle Fälle abdecken. Alle nutzen den Auslöser `event.received`
-(Ereignistypen `multi_press_1`, `multi_press_2`, `long_press`).
+(Ereignistypen `multi_press_1`, `multi_press_2`, `long_press`) und brauchen Home Assistant 2026.11 oder neuer.
 
 | Datei | Wofür | Kurz | Doppelklick | Halten |
 |---|---|---|---|---|

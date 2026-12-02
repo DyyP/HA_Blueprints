@@ -4,10 +4,13 @@ blueprint:
     Für Lampen ohne Übergänge (z. B. Mi Bedside Lamp 2 über HomeKit), optional mit Steckern.
     Kurz (beide Tasten): alles an/aus, ist etwas an, geht alles aus.
     Doppelklick oben/unten: Preset 1/2 (nur die erste Lampe).
-    Oben halten: schrittweise heller (ausgeschaltete ab Minimum), Stecker an.
+    Oben halten: schrittweise heller (sind alle Lampen aus, ab Minimum), Stecker an.
     Unten halten: eingeschaltete Lampen schrittweise dunkler bis Minimum.
     Beim Dimmen bekommen alle Lampen die Helligkeit der ersten eingeschalteten.
+    Lampen ohne Dimmfunktion werden beim Halten wie Stecker nur eingeschaltet.
   domain: automation
+  homeassistant:
+    min_version: 2026.11.0
   input:
     geraete:
       name: Schalter und Geräte
@@ -203,13 +206,17 @@ variables:
   step_pct: !input step_pct
   interval: !input interval
   min_pct: !input min_brightness
+  # Lampen, die nur an/aus können, bekommen beim Dimmen keine Schritte, sondern werden wie Stecker behandelt
+  dimmables: "{{ lamps | reject('is_state_attr', 'supported_color_modes', ['onoff']) | list }}"
 
 actions:
   - choose:
       - conditions: "{{ trigger.id == 'short' }}"
         sequence:
+          - variables:
+              turn: "{{ 'off' if (lamps + plugs) | select('is_state', 'on') | list | count > 0 else 'on' }}"
           # homeassistant.turn_on/off schaltet light und switch in einem Aufruf
-          - action: "homeassistant.turn_{{ 'off' if (lamps + plugs) | select('is_state', 'on') | list | count > 0 else 'on' }}"
+          - action: "homeassistant.turn_{{ turn }}"
             target:
               entity_id: "{{ lamps + plugs }}"
 
@@ -239,37 +246,40 @@ actions:
           - variables:
               up: "{{ trigger.id == 'hold_up' }}"
               btn: "{{ btn_up if up else btn_down }}"
+              # Zeitstempel des long_press; ändert er sich, wurde losgelassen (oder neu gedrückt)
+              pressed: "{{ trigger.to_state.state }}"
               min_b: "{{ (min_pct * 2.55) | round(0, 'ceil') | int }}"
               step_b: "{{ (step_pct * 2.55) | round(0, 'ceil') | int }}"
-              on_lamps: "{{ lamps | select('is_state', 'on') | list }}"
-              dims: "{{ lamps if up else on_lamps }}"
+              on_lamps: "{{ dimmables | select('is_state', 'on') | list }}"
+              dims: "{{ dimmables if up else on_lamps }}"
               start: "{{ state_attr(on_lamps[0], 'brightness') | int(min_b) if on_lamps else 0 }}"
+              # unten nie über die aktuelle Helligkeit hinaus, falls die erste Lampe unter dem Minimum steht
+              end: "{{ 255 if up else [min_b, start] | min }}"
               # alles aus + heller: erster Schritt landet genau auf dem Minimum
-              origin: "{{ (min_b - step_b if start == 0 else start) if up else start }}"
-              steps: "{{ ((255 - origin if up else origin - min_b) / step_b) | round(0, 'ceil') | int }}"
-          - if: "{{ up and plugs | count > 0 }}"
-            then:
-              - action: homeassistant.turn_on
-                target:
-                  entity_id: "{{ plugs }}"
-                continue_on_error: true
-          - repeat:
-              count: "{{ steps }}"
-              sequence:
-                # Loslassen wird über das Ereignis der Taste erkannt; das klappt auch, wenn es während eines Befehls kam
-                - if: "{{ state_attr(btn, 'event_type') != 'long_press' }}"
-                  then:
-                    - stop: Losgelassen
-                # absolute Helligkeit an alle: gleicht die Lampen beim ersten Schritt automatisch an
-                - action: light.turn_on
-                  target:
-                    entity_id: "{{ dims }}"
-                  data:
-                    brightness: "{{ [origin + repeat.index * step_b, 255] | min if up else [origin - repeat.index * step_b, min_b] | max }}"
-                # Takt; endet sofort, wenn eine Taste ein neues Ereignis meldet
-                - wait_for_trigger:
-                    - trigger: state
-                      entity_id: !input button_up
-                    - trigger: state
-                      entity_id: !input button_down
-                  timeout: "{{ interval }}"
+              origin: "{{ min_b - step_b if up and start == 0 else start }}"
+              # mindestens ein Schritt: gleicht die Lampen auch an, wenn die erste schon am Anschlag steht
+              steps: "{{ [((end - origin) | abs / step_b) | round(0, 'ceil') | int, 1] | max if dims else 0 }}"
+              # Stecker und reine An/Aus-Lampen, die noch aus sind (nur beim Hochdimmen)
+              onoff: "{{ (plugs + lamps) | reject('in', dimmables) | reject('is_state', 'on') | list if up else [] }}"
+          # Stecker gleichzeitig mit dem ersten Schritt einschalten, damit das Dimmen nicht auf sie wartet
+          - parallel:
+              - if: "{{ onoff | count > 0 }}"
+                then:
+                  - action: homeassistant.turn_on
+                    target:
+                      entity_id: "{{ onoff }}"
+                    continue_on_error: true
+              - repeat:
+                  # endet beim Loslassen: dann ändert sich der Zeitstempel der Taste
+                  while: "{{ repeat.index <= steps and states(btn) == pressed }}"
+                  sequence:
+                    # absolute Helligkeit an alle: gleicht die Lampen beim ersten Schritt automatisch an
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ dims }}"
+                      data:
+                        brightness: "{{ [origin + repeat.index * step_b, end] | min if up else [origin - repeat.index * step_b, end] | max }}"
+                      continue_on_error: true
+                    # Takt; endet sofort beim Loslassen, auch wenn es schon während des Befehls kam
+                    - wait_template: "{{ states(btn) != pressed }}"
+                      timeout: "{{ interval }}"

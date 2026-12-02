@@ -2,10 +2,12 @@ blueprint:
   name: "IKEA BILRESA 2 Tasten – Dimmen weich + Warm/Kalt"
   description: >-
     Kurz (beide Tasten): alles an/aus, ist etwas an, geht alles aus.
-    Oben halten: heller, Stecker an. Unten halten: dunkler bis Minimum.
-    Doppelklick oben/unten: Warm-/Kaltweiß.
+    Oben halten: heller (sind alle Lampen aus, ab Minimum), Stecker an. Unten halten: dunkler bis Minimum.
+    Doppelklick oben/unten: Warm-/Kaltweiß, schaltet die Lampen dabei ein.
     Beim Dimmen werden die Lampen auf die Helligkeit der ersten eingeschalteten angeglichen.
   domain: automation
+  homeassistant:
+    min_version: 2026.11.0
   input:
     button_up:
       name: Taste oben
@@ -42,7 +44,7 @@ blueprint:
       default: 2700
       selector:
         number:
-          min: 1800
+          min: 1700
           max: 6500
           step: 100
           unit_of_measurement: K
@@ -51,7 +53,7 @@ blueprint:
       default: 4000
       selector:
         number:
-          min: 1800
+          min: 1700
           max: 6500
           step: 100
           unit_of_measurement: K
@@ -112,6 +114,8 @@ triggers:
     id: hold_down
 
 variables:
+  btn_up: !input button_up
+  btn_down: !input button_down
   targets: !input targets
   transition: !input switch_transition
   warm: !input warm_kelvin
@@ -119,7 +123,7 @@ variables:
   ramp: !input ramp_seconds
   min_pct: !input min_brightness
   lights: "{{ targets | select('match', 'light[.]') | list }}"
-  plugs: "{{ targets | reject('in', lights) | list }}"
+  plugs: "{{ targets | reject('match', 'light[.]') | list }}"
   dimmables: "{{ lights | reject('is_state_attr', 'supported_color_modes', ['onoff']) | list }}"
 
 actions:
@@ -128,19 +132,20 @@ actions:
         sequence:
           - variables:
               turn: "{{ 'off' if targets | select('is_state', 'on') | list | count > 0 else 'on' }}"
-          - if: "{{ lights | count > 0 }}"
-            then:
-              - action: "light.turn_{{ turn }}"
-                target:
-                  entity_id: "{{ lights }}"
-                data:
-                  transition: "{{ transition }}"
-                continue_on_error: true
-          - if: "{{ plugs | count > 0 }}"
-            then:
-              - action: "switch.turn_{{ turn }}"
-                target:
-                  entity_id: "{{ plugs }}"
+          # Lampen (mit Übergang) und Stecker gleichzeitig schalten
+          - parallel:
+              - if: "{{ lights | count > 0 }}"
+                then:
+                  - action: "light.turn_{{ turn }}"
+                    target:
+                      entity_id: "{{ lights }}"
+                    data:
+                      transition: "{{ transition }}"
+              - if: "{{ plugs | count > 0 }}"
+                then:
+                  - action: "switch.turn_{{ turn }}"
+                    target:
+                      entity_id: "{{ plugs }}"
 
       # Farbfeld wird von Lampen ohne Farbtemperatur ignoriert, sie gehen nur an
       - conditions: "{{ trigger.id in ['double_up', 'double_down'] and lights | count > 0 }}"
@@ -156,53 +161,62 @@ actions:
         sequence:
           - variables:
               up: "{{ trigger.id == 'hold_up' }}"
-              t0: "{{ as_timestamp(now()) }}"
+              btn: "{{ btn_up if up else btn_down }}"
+              # Zeitstempel des long_press; ändert er sich, wurde losgelassen (oder neu gedrückt)
+              pressed: "{{ trigger.to_state.state }}"
               min_b: "{{ (min_pct * 2.55) | round(0, 'ceil') | int }}"
               ref: "{{ dimmables | select('is_state', 'on') | first | default(none) }}"
               start: "{{ state_attr(ref, 'brightness') | int(min_b) if ref else min_b }}"
               end: "{{ 255 if up else min_b }}"
               rate: "{{ 255 / ramp }}"
+              dur: "{{ ((end - start) | abs / rate) | round(1) }}"
               dims: "{{ dimmables if up else dimmables | select('is_state', 'on') | list }}"
-              onoff: "{{ targets | reject('in', dimmables) | list }}"
-          - if: "{{ up and onoff | count > 0 }}"
+              # nur Lampen angleichen, die abweichen; ausgeschaltete haben keine Helligkeit und sind dabei
+              align: "{{ dims | reject('is_state_attr', 'brightness', start) | list }}"
+              # Stecker und reine An/Aus-Lampen, die noch aus sind (nur beim Hochdimmen)
+              onoff: "{{ targets | reject('in', dimmables) | reject('is_state', 'on') | list if up else [] }}"
+          # Stecker einschalten und angleichen gleichzeitig (schaltet beim Hochdimmen ausgeschaltete Lampen ein)
+          - parallel:
+              - if: "{{ onoff | count > 0 }}"
+                then:
+                  - action: homeassistant.turn_on
+                    target:
+                      entity_id: "{{ onoff }}"
+                    continue_on_error: true
+              - if: "{{ align | count > 0 }}"
+                then:
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ align }}"
+                    data:
+                      brightness: "{{ start }}"
+                      transition: 0
+                    continue_on_error: true
+          # Rampe nur, wenn die Taste noch gehalten wird und es Spielraum gibt
+          - condition: template
+            value_template: "{{ dims | count > 0 and states(btn) == pressed and (start < end if up else start > end) }}"
+          # Startzeit erst jetzt, die Lampen beginnen die Rampe erst mit diesem Befehl
+          - variables:
+              t0: "{{ now().timestamp() }}"
+          - action: light.turn_on
+            target:
+              entity_id: "{{ dims }}"
+            data:
+              brightness: "{{ end }}"
+              transition: "{{ dur }}"
+            continue_on_error: true
+          # Loslassen abwarten; kam es schon während des Befehls, geht es sofort weiter.
+          # Der Stopp folgt so immer erst nach dem Rampenbefehl.
+          - wait_template: "{{ states(btn) != pressed }}"
+            timeout: "{{ dur + 1 }}"
+          - variables:
+              now_b: "{{ (start + (rate if up else -rate) * (now().timestamp() - t0)) | round | int }}"
+          - if: "{{ now_b < end if up else now_b > end }}"
             then:
-              - action: homeassistant.turn_on
-                target:
-                  entity_id: "{{ onoff }}"
-                continue_on_error: true
-          - if: "{{ dims | count > 0 }}"
-            then:
-              # angleichen; schaltet beim Hochdimmen auch ausgeschaltete Lampen ein
               - action: light.turn_on
                 target:
                   entity_id: "{{ dims }}"
                 data:
-                  brightness: "{{ start }}"
+                  brightness: "{{ now_b }}"
                   transition: 0
-              - if: "{{ start < end if up else start > end }}"
-                then:
-                  # Rampe senden und gleichzeitig schon auf das Loslassen warten
-                  - parallel:
-                      - action: light.turn_on
-                        target:
-                          entity_id: "{{ dims }}"
-                        data:
-                          brightness: "{{ end }}"
-                          transition: "{{ ((end - start) | abs / rate) | round(1) }}"
-                      - wait_for_trigger:
-                          - trigger: state
-                            entity_id: !input button_up
-                          - trigger: state
-                            entity_id: !input button_down
-                        timeout: "{{ (ramp + 1) | int }}"
-                  # erst nach dem Rampenbefehl anhalten, damit der Stopp nie vorher ankommt
-                  - variables:
-                      now_b: "{{ (start + (rate if up else -rate) * (as_timestamp(now()) - t0)) | round | int }}"
-                  - if: "{{ now_b < end if up else now_b > end }}"
-                    then:
-                      - action: light.turn_on
-                        target:
-                          entity_id: "{{ dims }}"
-                        data:
-                          brightness: "{{ now_b }}"
-                          transition: 0
+                continue_on_error: true
