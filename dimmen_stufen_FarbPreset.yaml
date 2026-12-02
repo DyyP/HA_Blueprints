@@ -1,0 +1,275 @@
+blueprint:
+  name: "IKEA BILRESA 2 Tasten – Dimmen in Stufen + Farb-Presets"
+  description: >-
+    Für Lampen ohne Übergänge (z. B. Mi Bedside Lamp 2 über HomeKit), optional mit Steckern.
+    Kurz (beide Tasten): alles an/aus, ist etwas an, geht alles aus.
+    Doppelklick oben/unten: Preset 1/2 (nur die erste Lampe).
+    Oben halten: schrittweise heller (ausgeschaltete ab Minimum), Stecker an.
+    Unten halten: eingeschaltete Lampen schrittweise dunkler bis Minimum.
+    Beim Dimmen bekommen alle Lampen die Helligkeit der ersten eingeschalteten.
+  domain: automation
+  input:
+    geraete:
+      name: Schalter und Geräte
+      icon: mdi:light-switch
+      input:
+        button_up:
+          name: Taste oben
+          selector:
+            entity:
+              filter:
+                - domain: event
+        button_down:
+          name: Taste unten
+          selector:
+            entity:
+              filter:
+                - domain: event
+        lamps:
+          name: Lampen (die erste bekommt die Presets)
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+        plugs:
+          name: Stecker / nur schaltbare Geräte (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain:
+                    - light
+                    - switch
+    preset_1:
+      name: Preset 1 (Doppelklick oben)
+      icon: mdi:numeric-1-circle
+      input:
+        p1_mode:
+          name: Modus
+          default: white
+          selector:
+            select:
+              options:
+                - label: Weiß (Kelvin)
+                  value: white
+                - label: Farbe
+                  value: color
+        p1_kelvin:
+          name: Weißton (bei Modus Weiß)
+          default: 2700
+          selector:
+            number:
+              min: 1700
+              max: 6500
+              step: 100
+              unit_of_measurement: K
+        p1_color:
+          name: Farbe (bei Modus Farbe)
+          default: [255, 120, 40]
+          selector:
+            color_rgb: {}
+        p1_brightness:
+          name: Helligkeit
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+    preset_2:
+      name: Preset 2 (Doppelklick unten)
+      icon: mdi:numeric-2-circle
+      input:
+        p2_mode:
+          name: Modus
+          default: white
+          selector:
+            select:
+              options:
+                - label: Weiß (Kelvin)
+                  value: white
+                - label: Farbe
+                  value: color
+        p2_kelvin:
+          name: Weißton (bei Modus Weiß)
+          default: 4000
+          selector:
+            number:
+              min: 1700
+              max: 6500
+              step: 100
+              unit_of_measurement: K
+        p2_color:
+          name: Farbe (bei Modus Farbe)
+          default: [80, 120, 255]
+          selector:
+            color_rgb: {}
+        p2_brightness:
+          name: Helligkeit
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+    dimmen:
+      name: Dimmen
+      icon: mdi:brightness-6
+      input:
+        step_pct:
+          name: Schrittgröße
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 25
+              step: 1
+              unit_of_measurement: "%"
+        interval:
+          name: Takt
+          default: 0.3
+          selector:
+            number:
+              min: 0.1
+              max: 2
+              step: 0.1
+              unit_of_measurement: s
+        min_brightness:
+          name: Minimale Helligkeit
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 30
+              step: 1
+              unit_of_measurement: "%"
+
+# parallel: ein laufendes Dimmen darf von einem anderen Tastendruck nicht abgebrochen werden
+mode: parallel
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id:
+        - !input button_up
+        - !input button_down
+    options:
+      event_type: [multi_press_1]
+    id: short
+  - trigger: event.received
+    target:
+      entity_id: !input button_up
+    options:
+      event_type: [multi_press_2]
+    id: preset_1
+  - trigger: event.received
+    target:
+      entity_id: !input button_down
+    options:
+      event_type: [multi_press_2]
+    id: preset_2
+  - trigger: event.received
+    target:
+      entity_id: !input button_up
+    options:
+      event_type: [long_press]
+    id: hold_up
+  - trigger: event.received
+    target:
+      entity_id: !input button_down
+    options:
+      event_type: [long_press]
+    id: hold_down
+
+variables:
+  lamps: !input lamps
+  plugs: !input plugs
+  btn_up: !input button_up
+  btn_down: !input button_down
+  p1:
+    mode: !input p1_mode
+    kelvin: !input p1_kelvin
+    color: !input p1_color
+    brightness: !input p1_brightness
+  p2:
+    mode: !input p2_mode
+    kelvin: !input p2_kelvin
+    color: !input p2_color
+    brightness: !input p2_brightness
+  step_pct: !input step_pct
+  interval: !input interval
+  min_pct: !input min_brightness
+
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'short' }}"
+        sequence:
+          # homeassistant.turn_on/off schaltet light und switch in einem Aufruf
+          - action: "homeassistant.turn_{{ 'off' if (lamps + plugs) | select('is_state', 'on') | list | count > 0 else 'on' }}"
+            target:
+              entity_id: "{{ lamps + plugs }}"
+
+      - conditions: "{{ trigger.id in ['preset_1', 'preset_2'] }}"
+        sequence:
+          - variables:
+              p: "{{ p1 if trigger.id == 'preset_1' else p2 }}"
+          - if: "{{ p.mode == 'color' }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lamps[0] }}"
+                data:
+                  rgb_color: "{{ p.color }}"
+                  brightness_pct: "{{ p.brightness }}"
+            else:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lamps[0] }}"
+                data:
+                  color_temp_kelvin: "{{ p.kelvin }}"
+                  brightness_pct: "{{ p.brightness }}"
+
+      - conditions: "{{ trigger.id in ['hold_up', 'hold_down'] }}"
+        sequence:
+          # Jeder Schritt wird aus dem Startwert berechnet, nicht aus dem (evtl. verzögerten) Lampenzustand.
+          - variables:
+              up: "{{ trigger.id == 'hold_up' }}"
+              btn: "{{ btn_up if up else btn_down }}"
+              min_b: "{{ (min_pct * 2.55) | round(0, 'ceil') | int }}"
+              step_b: "{{ (step_pct * 2.55) | round(0, 'ceil') | int }}"
+              on_lamps: "{{ lamps | select('is_state', 'on') | list }}"
+              dims: "{{ lamps if up else on_lamps }}"
+              start: "{{ state_attr(on_lamps[0], 'brightness') | int(min_b) if on_lamps else 0 }}"
+              # alles aus + heller: erster Schritt landet genau auf dem Minimum
+              origin: "{{ (min_b - step_b if start == 0 else start) if up else start }}"
+              steps: "{{ ((255 - origin if up else origin - min_b) / step_b) | round(0, 'ceil') | int }}"
+          - if: "{{ up and plugs | count > 0 }}"
+            then:
+              - action: homeassistant.turn_on
+                target:
+                  entity_id: "{{ plugs }}"
+                continue_on_error: true
+          - repeat:
+              count: "{{ steps }}"
+              sequence:
+                # Loslassen wird über das Ereignis der Taste erkannt; das klappt auch, wenn es während eines Befehls kam
+                - if: "{{ state_attr(btn, 'event_type') != 'long_press' }}"
+                  then:
+                    - stop: Losgelassen
+                # absolute Helligkeit an alle: gleicht die Lampen beim ersten Schritt automatisch an
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ dims }}"
+                  data:
+                    brightness: "{{ [origin + repeat.index * step_b, 255] | min if up else [origin - repeat.index * step_b, min_b] | max }}"
+                # Takt; endet sofort, wenn eine Taste ein neues Ereignis meldet
+                - wait_for_trigger:
+                    - trigger: state
+                      entity_id: !input button_up
+                    - trigger: state
+                      entity_id: !input button_down
+                  timeout: "{{ interval }}"
